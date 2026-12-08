@@ -1,9 +1,6 @@
 {
 	"folders": [
 		{
-			"path": "../tech-tool-compilation"
-		},
-		{
 			"name": "Focus-Tracking-App",
 			"path": "."
 		}
