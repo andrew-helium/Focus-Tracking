@@ -1,4 +1,4 @@
-import { isTaskActive, today, type Recurrence, type RecurringTask } from './recurrence.ts';
+import { isRecurringTaskFinished, isTaskActive, today, type Recurrence, type RecurringTask } from './recurrence.ts';
 
 export type AssignmentSort = 'start' | 'end';
 
@@ -48,11 +48,13 @@ function asRecurring(task: RankedTask): RecurringTask {
   };
 }
 
-/** A task stays in progress until it is checked and, when it has an end date, that date has passed. An unchecked task stays after its end date. */
+/** A task stays in progress until it is checked and, when it has an end date, that date has passed. An unchecked task stays after its end date. A checked recurring task with no dates left leaves immediately. */
 export function taskStillInProgress(task: RankedTask, currentDate = today()): boolean {
   if (task.recurring) {
+    const recurring = asRecurring(task);
+    if (isRecurringTaskFinished(recurring)) return false;
     if (!task.endDate || task.endDate >= currentDate) return true;
-    const checked = Boolean(task.lastCompletedDate) && !isTaskActive(asRecurring(task), currentDate);
+    const checked = Boolean(task.lastCompletedDate) && !isTaskActive(recurring, currentDate);
     return !checked;
   }
   if (!task.completed) return true;

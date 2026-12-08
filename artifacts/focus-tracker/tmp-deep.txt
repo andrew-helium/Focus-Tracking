@@ -1,0 +1,33 @@
+
+=== src/App.tsx (28) ===
+0: memberLast:boolean; weekStartsOn:'sunday'|'monday'; showChartRest:boolean; chartDeepColor:string; chartShallowColor:string }; type WeekTaskTime = { key:string; title:stri
+1: onst normalizeChartSplitColors=(primary:unknown,secondary:unknown)=>{const chartDeepColor=chartPaletteColor(primary,CHART_DEEP_COLOR);let chartShallowColor=chartPaletteCo
+2: or=chartPaletteColor(secondary,CHART_SHALLOW_COLOR);if(chartShallowColor===chartDeepColor)chartShallowColor=colors.find(color=>color!==chartDeepColor)||CHART_SHALLOW_COLO
+3: ShallowColor===chartDeepColor)chartShallowColor=colors.find(color=>color!==chartDeepColor)||CHART_SHALLOW_COLOR;return {chartDeepColor,chartShallowColor}}; const sessionS
+4: or=colors.find(color=>color!==chartDeepColor)||CHART_SHALLOW_COLOR;return {chartDeepColor,chartShallowColor}}; const sessionSplitId=(session:Session,tasks:Task[],completi
+5: }},sessionsChartRememberLast:true,weekStartsOn:'sunday',showChartRest:true,chartDeepColor:CHART_DEEP_COLOR,chartShallowColor:CHART_SHALLOW_COLOR} }; const CHART_FRAMES:{k
+6: artsOn='sunday';const splitColors=normalizeChartSplitColors(mergedSettings.chartDeepColor,mergedSettings.chartShallowColor);mergedSettings.chartDeepColor=splitColors.char
+7: edSettings.chartDeepColor,mergedSettings.chartShallowColor);mergedSettings.chartDeepColor=splitColors.chartDeepColor;mergedSettings.chartShallowColor=splitColors.chartSha
+8: ergedSettings.chartShallowColor);mergedSettings.chartDeepColor=splitColors.chartDeepColor;mergedSettings.chartShallowColor=splitColors.chartShallowColor;if(typeof rawSett
+9: yIds:chartCategoryIds};const groups=chartSplit==='engagement'?[{id:'deep',name:'Deep work',color:settings.chartDeepColor},{id:'shallow',name:'Shallow work',color:settings
+10: oups=chartSplit==='engagement'?[{id:'deep',name:'Deep work',color:settings.chartDeepColor},{id:'shallow',name:'Shallow work',color:settings.chartShallowColor}]:[{id:'shor
+11: settings.chartShallowColor}]:[{id:'short',name:'Short-term',color:settings.chartDeepColor},{id:'long',name:'Long-term',color:settings.chartShallowColor}];const sessions=c
+12: s,store.categories,store.tasks,store.completions,chartCategoryIds,settings.chartDeepColor,settings.chartShallowColor]);   const filteredSessions=useMemo(()=>{let customSt
+13: pletion-window-mode'}><option value="all">Any mode</option><option value="deep">Deep</option><option value="shallow">Shallow</option></select><select className="select co
+14: ry'}</span>{item.engagement&&<span className="badge">{item.engagement==='deep'?'Deep':'Shallow'}</span>}<span className="badge" data-testid={`completion-meta-${item.id}`}
+15: Id)?.name||'Category'}</span>}<span className="badge">{t.engagement==='deep'?'◉ Deep':'◌ Shallow'}</span><span className="badge">{t.length==='long'?'Long-term':'Short-ter
+16: tid={`session-kind-${s.id}`}><span className="badge">{task.engagement==='deep'?'Deep work':'Shallow work'}</span><span className="badge">{task.length==='long'?'Long-term'
+17: -name">{t.title}</span><span className="task-pick-meta">{t.engagement==='deep'?'Deep':'Shallow'} · {t.length==='long'?'Long-term':'Short-term'}</span></button>)}</div></d
+18: div>}<div className="badge-row"><span className="badge">{t.engagement==='deep'?'Deep':'Shallow'}</span><span className="badge">{t.length==='long'?'Long-term':'Short-term'
+19: orm({...taskForm,engagement:'deep'})} data-testid="button-task-engagement-deep">Deep</button><button type="button" className={taskForm.engagement==='shallow'?'selected':'
+20: t"><option value="category">Category of work</option><option value="engagement">Deep vs shallow work</option><option value="length">Short-term vs long-term work</option><
+21: {{alignItems:'flex-start',flexWrap:'wrap'}}><div><div className="setting-title">Deep and short-term</div><div className="setting-desc">This color fills deep work, and sho
+22: sions chart.</div></div><div className="color-options" role="group" aria-label="Deep and short-term color">{colors.map(c=><button key={c} type="button" className={`color-
+23: s.map(c=><button key={c} type="button" className={`color-choice ${settings.chartDeepColor===c?'selected':''}`} style={{'--choice':c} as React.CSSProperties} disabled={c==
+24: tShallowColor} onClick={()=>setSettings(s=>c===s.chartShallowColor?s:{...s,chartDeepColor:c})} aria-label={`Deep and short-term color ${c}`} data-testid={`button-chart-de
+25: setSettings(s=>c===s.chartShallowColor?s:{...s,chartDeepColor:c})} aria-label={`Deep and short-term color ${c}`} data-testid={`button-chart-deep-color-${c.replace('#','')
+26: ''}`} style={{'--choice':c} as React.CSSProperties} disabled={c===settings.chartDeepColor} onClick={()=>setSettings(s=>c===s.chartDeepColor?s:{...s,chartShallowColor:c})}
+27: } disabled={c===settings.chartDeepColor} onClick={()=>setSettings(s=>c===s.chartDeepColor?s:{...s,chartShallowColor:c})} aria-label={`Shallow and long-term color ${c}`} d
+
+=== src/lib/SessionsChart.tsx (0) ===
+

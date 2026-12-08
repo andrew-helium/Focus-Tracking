@@ -43,9 +43,26 @@ type ChartPrefs = {
   viewWindows: { start: string; end: string }[];
   viewCategories: (string[] | null)[];
   viewCategoryOrders: string[][];
+  segmentViews: Partial<Record<'engagement' | 'length', { categories: (string[] | null)[]; orders: string[][] }>>;
   chartHeight: number | null;
   axisFontSize: number | null;
 };
+
+export type ChartSegmentKey = 'category' | 'engagement' | 'length';
+
+type SegmentLists = { categories: (string[] | null)[]; orders: string[][] };
+
+const EMPTY_SEGMENT_LISTS: SegmentLists = { categories: [], orders: [] };
+
+function segmentLists(prefs: ChartPrefs, key: ChartSegmentKey): SegmentLists {
+  if (key === 'category') return { categories: prefs.viewCategories, orders: prefs.viewCategoryOrders };
+  return prefs.segmentViews[key] ?? EMPTY_SEGMENT_LISTS;
+}
+
+function withSegmentLists(prefs: ChartPrefs, key: ChartSegmentKey, lists: SegmentLists): ChartPrefs {
+  if (key === 'category') return { ...prefs, viewCategories: lists.categories, viewCategoryOrders: lists.orders };
+  return { ...prefs, segmentViews: { ...prefs.segmentViews, [key]: lists } };
+}
 
 const DAY_MS = 86400000;
 const MAX_CHART_VIEWS = 5;
@@ -101,6 +118,19 @@ function readCategoryOrders(value: unknown): string[][] {
   return value.filter(Array.isArray).map((column) => column.filter((id): id is string => typeof id === 'string'));
 }
 
+function readSegmentViews(value: unknown): ChartPrefs['segmentViews'] {
+  if (!value || typeof value !== 'object') return {};
+  const source = value as Record<string, unknown>;
+  const next: ChartPrefs['segmentViews'] = {};
+  for (const key of ['engagement', 'length'] as const) {
+    const item = source[key];
+    if (!item || typeof item !== 'object') continue;
+    const record = item as { categories?: unknown; orders?: unknown };
+    next[key] = { categories: readViewCategories(record.categories), orders: readCategoryOrders(record.orders) };
+  }
+  return next;
+}
+
 function readPrefs(): ChartPrefs {
   const fallback: ChartPrefs = {
     preset: 'month',
@@ -112,6 +142,7 @@ function readPrefs(): ChartPrefs {
     viewWindows: [],
     viewCategories: [],
     viewCategoryOrders: [],
+    segmentViews: {},
     chartHeight: null,
     axisFontSize: null,
   };
@@ -143,6 +174,7 @@ function readPrefs(): ChartPrefs {
       viewWindows: readWindows(parsed.viewWindows),
       viewCategories: readViewCategories(parsed.viewCategories),
       viewCategoryOrders: readCategoryOrders(parsed.viewCategoryOrders),
+      segmentViews: readSegmentViews(parsed.segmentViews),
       chartHeight: readOptionalRange(parsed.chartHeight, CHART_HEIGHT_MIN, CHART_HEIGHT_MAX),
       axisFontSize: readOptionalRange(parsed.axisFontSize, AXIS_FONT_MIN, AXIS_FONT_MAX),
     };
@@ -193,6 +225,8 @@ export function SessionsChart({
   rememberLast,
   weekStartsOn,
   showRest = true,
+  segmentKey = 'category',
+  onSegmentKeyChange,
 }: {
   sessions: ChartSession[];
   categories: ChartCategory[];
@@ -201,6 +235,8 @@ export function SessionsChart({
   rememberLast: boolean;
   weekStartsOn: WeekStartsOn;
   showRest?: boolean;
+  segmentKey?: ChartSegmentKey;
+  onSegmentKeyChange?: (key: ChartSegmentKey) => void;
 }) {
   const [prefs, setPrefs] = useState<ChartPrefs>(readPrefs);
   const [barsOverride, setBarsOverride] = useState<number | null>(null);
@@ -234,6 +270,11 @@ export function SessionsChart({
     document.addEventListener('pointerdown', onPointerDown);
     return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [categoryMenu]);
+
+  useEffect(() => {
+    setCategoryMenu(null);
+    setHover(null);
+  }, [segmentKey]);
 
   const muted = useMemo(() => themeColor('--muted-foreground', '#6b7280'), []);
   const grid = useMemo(() => themeColor('--border', '#e5e0d5'), []);
@@ -332,17 +373,18 @@ export function SessionsChart({
     if (rememberLast) setPrefs((prev) => ({ ...prev, lastBars: { ...prev.lastBars, [prev.preset]: v } }));
   };
 
+  const activeSegments = segmentLists(prefs, segmentKey);
   const viewCategoryLists = useMemo(
-    () => Array.from({ length: viewCount }, (_, index) => orderCategories(prefs.viewCategoryOrders[index], categoryIds)),
-    [viewCount, prefs.viewCategoryOrders, categoryIds],
+    () => Array.from({ length: viewCount }, (_, index) => orderCategories(activeSegments.orders[index], categoryIds)),
+    [viewCount, activeSegments.orders, categoryIds],
   );
   const viewOrders = useMemo(
     () => viewCategoryLists.map((list, index) => {
-      const selected = comparing ? clampViewCategories(prefs.viewCategories[index] ?? null, categoryIds) : categoryIds;
+      const selected = comparing ? clampViewCategories(activeSegments.categories[index] ?? null, categoryIds) : categoryIds;
       const selectedSet = new Set(selected);
       return list.filter((id) => selectedSet.has(id));
     }),
-    [viewCategoryLists, comparing, prefs.viewCategories, categoryIds],
+    [viewCategoryLists, comparing, activeSegments.categories, categoryIds],
   );
   const viewWindows = useMemo(
     () => viewOrders.map((_, index) => {
@@ -389,24 +431,31 @@ export function SessionsChart({
         if (!parentStart || !parentEnd) return stored ?? { start: parentStart, end: parentEnd };
         return clampChartWindow(stored?.start ?? '', stored?.end ?? '', parentStart, parentEnd);
       });
-      const viewCategories = Array.from({ length: next }, (_, index) => prev.viewCategories[index] ?? null);
-      const viewCategoryOrders = Array.from({ length: next }, (_, index) => orderCategories(prev.viewCategoryOrders[index], categoryIds));
-      return { ...prev, viewCount: next, viewWindows, viewCategories, viewCategoryOrders };
+      const current = segmentLists(prev, segmentKey);
+      const lists = {
+        categories: Array.from({ length: next }, (_, index) => current.categories[index] ?? null),
+        orders: Array.from({ length: next }, (_, index) => orderCategories(current.orders[index], categoryIds)),
+      };
+      return { ...withSegmentLists(prev, segmentKey, lists), viewCount: next, viewWindows };
     });
     setHover(null);
   };
+  const segmentCopy = segmentKey === 'category'
+    ? { order: 'Category order', reorder: 'Reorder categories', group: 'categories', any: 'Any category', none: 'No categories', missing: 'No category', count: (n: number) => `${n} categories` }
+    : { order: 'Stack order', reorder: 'Stack order', group: 'groups', any: 'All', none: 'None', missing: 'Unlinked', count: (n: number) => `${n} groups` };
   const categorySummary = (selected: string[]): string => {
-    if (selected.length === categoryIds.length) return 'Any category';
-    if (selected.length === 0) return 'No categories';
-    if (selected.length === 1) return selected[0] ? nameOf(selected[0]) : 'No category';
-    return `${selected.length} categories`;
+    if (selected.length === categoryIds.length) return segmentCopy.any;
+    if (selected.length === 0) return segmentCopy.none;
+    if (selected.length === 1) return selected[0] ? nameOf(selected[0]) : segmentCopy.missing;
+    return segmentCopy.count(selected.length);
   };
   const setViewCategories = (index: number, next: string[] | null) => {
     setHover(null);
     setPrefs((prev) => {
-      const viewCategories = Array.from({ length: viewCount }, (_, item) => prev.viewCategories[item] ?? null);
-      viewCategories[index] = next;
-      return { ...prev, viewCategories };
+      const current = segmentLists(prev, segmentKey);
+      const categories = Array.from({ length: viewCount }, (_, item) => current.categories[item] ?? null);
+      categories[index] = next;
+      return withSegmentLists(prev, segmentKey, { categories, orders: current.orders });
     });
   };
   const toggleViewCategory = (index: number, id: string) => {
@@ -419,9 +468,10 @@ export function SessionsChart({
   const reorderViewCategory = (index: number, movingId: string, targetId: string, place: 'before' | 'after') => {
     if (!movingId || movingId === targetId) return;
     setPrefs((prev) => {
-      const viewCategoryOrders = Array.from({ length: viewCount }, (_, item) => orderCategories(prev.viewCategoryOrders[item], categoryIds));
-      viewCategoryOrders[index] = moveCategory(viewCategoryOrders[index] ?? categoryIds, movingId, targetId, place);
-      return { ...prev, viewCategoryOrders };
+      const current = segmentLists(prev, segmentKey);
+      const orders = Array.from({ length: viewCount }, (_, item) => orderCategories(current.orders[item], categoryIds));
+      orders[index] = moveCategory(orders[index] ?? categoryIds, movingId, targetId, place);
+      return withSegmentLists(prev, segmentKey, { categories: current.categories, orders });
     });
   };
 
@@ -754,6 +804,30 @@ export function SessionsChart({
             ))}
           </select>
         </label>
+        <label className="row-sub" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          Color selection
+          <select
+            className="select compact"
+            aria-label="Color selection"
+            value={segmentKey}
+            onChange={(e) => onSegmentKeyChange?.(e.target.value === 'engagement' || e.target.value === 'length' ? e.target.value : 'category')}
+            data-testid="select-chart-split"
+          >
+            <option value="category">Category of work</option>
+            <option value="engagement">Engagement</option>
+            <option value="length">Project length</option>
+          </select>
+        </label>
+        {segmentKey !== 'category' && (
+          <span className="chart-split-legend" data-testid="chart-split-legend">
+            {categories.filter((item) => item.id !== 'unlinked').map((item) => (
+              <span className="chart-split-key" key={item.id}>
+                <span className="dot" style={{ '--cat-color': item.color } as React.CSSProperties} />
+                {item.name}
+              </span>
+            ))}
+          </span>
+        )}
         {axesMoved && (
           <button type="button" className="btn btn-quiet btn-small" onClick={resetAxes} data-testid="button-chart-reset-axes">
             Reset axes
@@ -841,14 +915,14 @@ export function SessionsChart({
                   className="select category-filter-button"
                   aria-haspopup="true"
                   aria-expanded={categoryMenu === viewIndex}
-                  aria-label={comparing ? `View ${viewIndex + 1} categories` : 'Reorder categories'}
+                  aria-label={comparing ? `View ${viewIndex + 1} ${segmentCopy.group}` : segmentCopy.reorder}
                   onClick={() => setCategoryMenu((current) => (current === viewIndex ? null : viewIndex))}
                   data-testid={`button-chart-view-categories-${viewIndex}`}
                 >
-                  {comparing ? categorySummary(order) : 'Category order'}
+                  {comparing ? categorySummary(order) : segmentCopy.order}
                 </button>
                 {categoryMenu === viewIndex && (
-                  <div className="category-filter-menu" role="group" aria-label={comparing ? `View ${viewIndex + 1} categories` : 'Category order'}>
+                  <div className="category-filter-menu" role="group" aria-label={comparing ? `View ${viewIndex + 1} ${segmentCopy.group}` : segmentCopy.order}>
                     {comparing && (
                     <label className="category-filter-option">
                       <input
@@ -860,7 +934,7 @@ export function SessionsChart({
                         onChange={() => setViewCategories(viewIndex, allSelected ? [] : null)}
                         data-testid={`checkbox-chart-view-category-any-${viewIndex}`}
                       />
-                      <span>Any category</span>
+                      <span>{segmentCopy.any}</span>
                     </label>
                     )}
                     {(viewCategoryLists[viewIndex] ?? categoryIds).map((id) => {
@@ -888,8 +962,8 @@ export function SessionsChart({
                         <span
                           className="chart-category-grip"
                           draggable
-                          aria-label={`Drag ${id ? nameOf(id) : 'No category'}`}
-                          title="Drag up or down. The top category is drawn on top of the bar."
+                          aria-label={`Drag ${id ? nameOf(id) : segmentCopy.missing}`}
+                          title="Drag up or down. The top item is drawn on top of the bar."
                           data-testid={`drag-chart-view-category-${viewIndex}-${id || 'none'}`}
                           onDragStart={(event) => {
                             categoryDrag.current = id;
@@ -910,7 +984,7 @@ export function SessionsChart({
                         />
                         )}
                         {id ? <span className="dot" style={{ '--cat-color': colorOf(id) } as React.CSSProperties} /> : null}
-                        <span>{id ? nameOf(id) : 'No category'}</span>
+                        <span>{id ? nameOf(id) : segmentCopy.missing}</span>
                       </label>
                       );
                     })}

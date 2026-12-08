@@ -132,7 +132,7 @@ test('a new task takes the next number in its own list', () => {
     item('kept', 'short', { priority: 1 }),
     item('shared', 'short', { priority: 1 }),
     item('high', 'short', { priority: 4 }),
-    item('recur', 'short', { priority: 2, recurring: true, lastCompletedDate: '2026-10-01' }),
+    item('recur', 'short', { priority: 2, recurring: true, recurrence: 'daily', lastCompletedDate: '2026-10-01' }),
     item('fresh', 'short'),
   ]);
   assert.equal(gapped.find(task => task.id === 'fresh')?.priority, 3);
@@ -140,7 +140,7 @@ test('a new task takes the next number in its own list', () => {
   assert.equal(gapped.find(task => task.id === 'shared')?.priority, 1);
 });
 
-test('a checked task leaves in progress once its end date has passed', () => {
+test('a checked task leaves in progress once its end date has passed, and a finished recurring schedule leaves when it is checked', () => {
   const open = item('open', 'short', { completed: false, endDate: '2026-10-01' });
   const checkedFuture = item('future', 'short', { completed: true, endDate: '2026-10-20' });
   const checkedToday = item('today', 'short', { completed: true, endDate: '2026-10-10' });
@@ -170,7 +170,17 @@ test('a checked task leaves in progress once its end date has passed', () => {
   });
   assert.equal(taskStillInProgress(recurring, '2026-10-10'), false);
   assert.equal(taskStillInProgress(uncheckedRecurring, '2026-10-10'), true);
-  assert.equal(taskStillInProgress(recurring, '2026-10-09'), true);
+  assert.equal(taskStillInProgress(recurring, '2026-10-09'), false);
+  const endedEarly = item('ended-early', 'long', {
+    recurring: true,
+    recurrence: 'weekly',
+    weeklyDays: [1],
+    startDate: '2026-10-05',
+    endDate: '2026-10-07',
+    lastCompletedDate: '2026-10-05',
+    completed: false,
+  });
+  assert.equal(taskStillInProgress(endedEarly, '2026-10-05'), false);
 });
 
 test('numbers move up when a checked task passes its end date', () => {
