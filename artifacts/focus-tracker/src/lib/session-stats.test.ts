@@ -14,6 +14,10 @@ import {
   niceTimeTicks,
   ticksUpTo,
   yAxisScale,
+  logPieces,
+  logWindowMinutes,
+  logYTicks,
+  formatClockLabel,
   resolveRange,
   sliceBuckets,
   sliceDayBuckets,
@@ -198,6 +202,19 @@ test('axis interval sets the grid step and a drag sets the top', () => {
   assert.deepEqual(yAxisScale(5400, null, null).ticks, niceTimeTicks(5400));
   assert.deepEqual(yAxisScale(5000, null, 1800), { top: 5400, ticks: [0, 1800, 3600, 5400] });
   assert.deepEqual(yAxisScale(10000, 3600, 1800), { top: 3600, ticks: [0, 1800, 3600] });
+  assert.equal(logWindowMinutes(9, 5), 20 * 60);
+  assert.equal(logWindowMinutes(9, 17), 8 * 60);
+  assert.equal(logWindowMinutes(9, 9), 24 * 60);
+  const morning = new Date(2026, 11, 7, 10, 0, 0).getTime();
+  assert.deepEqual(logPieces(morning, morning + 60 * 60000, 9, 5).map((piece) => [piece.y0, piece.y1]), [[60, 120]]);
+  const early = new Date(2026, 11, 7, 4, 0, 0).getTime();
+  const late = new Date(2026, 11, 7, 10, 0, 0).getTime();
+  assert.deepEqual(logPieces(early, late, 9, 5).map((piece) => [Math.round(piece.y0), Math.round(piece.y1)]), [[19 * 60, 20 * 60], [0, 60]]);
+  const gap = new Date(2026, 11, 7, 6, 0, 0).getTime();
+  assert.deepEqual(logPieces(gap, gap + 2 * 60 * 60000, 9, 5), []);
+  assert.equal(formatClockLabel(9, 0), '9 AM');
+  assert.equal(formatClockLabel(9, 20 * 60), '5 AM');
+  assert.deepEqual(logYTicks(20 * 60, 120).at(-1), 20 * 60);
   assert.deepEqual(ticksUpTo(0, 3600), [0]);
 });
 

@@ -111,9 +111,16 @@ export function readCompletions(tasks: readonly CompletionSource[], raw: unknown
 
 const completionDayMs = 86400000;
 
+/** Commas separate alternatives. Blank pieces are ignored, and an empty query matches everything. */
+export function matchesSearch(query: string, text: string): boolean {
+  const terms = query.split(',').map(part => part.trim().toLowerCase()).filter(Boolean);
+  if (!terms.length) return true;
+  const haystack = text.toLowerCase();
+  return terms.some(term => haystack.includes(term));
+}
+
 /** Search, date, mode, category, and recency order for a completion log. An invalid custom range leaves the dates unfiltered. */
 export function filterCompletions(items: readonly TaskCompletion[], query: CompletionQuery = {}): TaskCompletion[] {
-  const search = (query.search ?? '').trim().toLowerCase();
   const date = query.date ?? 'all';
   const mode = query.mode ?? 'all';
   const sort = query.sort ?? 'new';
@@ -137,9 +144,8 @@ export function filterCompletions(items: readonly TaskCompletion[], query: Compl
     if (date === 'month' && now - ms >= 30 * completionDayMs) return false;
     if (date === 'year' && now - ms >= 365 * completionDayMs) return false;
     if (date === 'custom' && customValid && (ms < customStart || ms > customEnd)) return false;
-    if (!search) return true;
-    const categoryName = (names[item.categoryId] || '').toLowerCase();
-    return `${item.title}\n${item.description}\n${categoryName}`.toLowerCase().includes(search);
+    const categoryName = names[item.categoryId] || '';
+    return matchesSearch(query.search ?? '', `${item.title}\n${item.description}\n${categoryName}`);
   });
   return [...matched].sort((a, b) => {
     const byTime = sort === 'old' ? a.completedAt.localeCompare(b.completedAt) : b.completedAt.localeCompare(a.completedAt);

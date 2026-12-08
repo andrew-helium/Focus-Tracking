@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   addDays,
-  bucketUnit,
   buildChartData,
   clampChartWindow,
   clampViewCategories,
@@ -20,6 +19,11 @@ import {
   xLabelChoices,
   yAxisScale,
   Y_INTERVALS,
+  LOG_Y_INTERVALS,
+  logPieces,
+  logWindowMinutes,
+  logYTicks,
+  formatClockLabel,
   PRESET_LABELS,
   segmentsInStackOrder,
   type ChartBucket,
@@ -38,6 +42,7 @@ type ChartPrefs = {
   customEnd: string;
   lastBars: Partial<Record<ChartPreset, number>>;
   yInterval: number | null;
+  logYInterval: number | null;
   xInterval: string | null;
   viewCount: number;
   viewWindows: { start: string; end: string }[];
@@ -71,6 +76,11 @@ const PAN_PAST_MS = 5 * 365 * DAY_MS;
 function knownYInterval(value: unknown): number | null {
   const n = Number(value);
   return Y_INTERVALS.some((item) => item.seconds === n) ? n : null;
+}
+
+function knownLogYInterval(value: unknown): number | null {
+  const n = Number(value);
+  return LOG_Y_INTERVALS.some((item) => item.minutes === n) ? n : null;
 }
 
 const PREFS_KEY = 'focus-tracker-sessions-chart';
@@ -137,6 +147,7 @@ function readPrefs(): ChartPrefs {
     ...defaultCustomRange(),
     lastBars: {},
     yInterval: null,
+    logYInterval: null,
     xInterval: null,
     viewCount: 1,
     viewWindows: [],
@@ -169,6 +180,7 @@ function readPrefs(): ChartPrefs {
       customEnd,
       lastBars,
       yInterval: knownYInterval(parsed.yInterval),
+      logYInterval: knownLogYInterval(parsed.logYInterval),
       xInterval: knownXInterval(parsed.xInterval),
       viewCount,
       viewWindows: readWindows(parsed.viewWindows),
@@ -213,7 +225,7 @@ function autoAxisFont(height: number): number {
   return Math.min(AXIS_FONT_MAX, Math.max(AXIS_FONT_MIN, raw));
 }
 
-type ChartHover = { view: number; index: number; kind: 'tasks' | 'categories'; categoryId: string };
+type ChartHover = { view: number; index: number; kind: 'tasks' | 'categories'; categoryId: string; logTitle?: string; logWhen?: string };
 
 const REST_COLOR = '#c4b49a';
 
@@ -227,6 +239,9 @@ export function SessionsChart({
   showRest = true,
   segmentKey = 'category',
   onSegmentKeyChange,
+  chartMode = 'bars',
+  logStartHour = 9,
+  logEndHour = 5,
 }: {
   sessions: ChartSession[];
   categories: ChartCategory[];
@@ -237,6 +252,9 @@ export function SessionsChart({
   showRest?: boolean;
   segmentKey?: ChartSegmentKey;
   onSegmentKeyChange?: (key: ChartSegmentKey) => void;
+  chartMode?: 'bars' | 'log';
+  logStartHour?: number;
+  logEndHour?: number;
 }) {
   const [prefs, setPrefs] = useState<ChartPrefs>(readPrefs);
   const [barsOverride, setBarsOverride] = useState<number | null>(null);
@@ -490,14 +508,19 @@ export function SessionsChart({
     (max, chart, chartIndex) => (chart.buckets ?? []).reduce((inner, bucket) => Math.max(inner, secondsInView(bucket, viewOrders[chartIndex] ?? [])), max),
     0,
   );
+  const timeLog = chartMode === 'log';
+  const logStart = Number.isInteger(logStartHour) && logStartHour >= 0 && logStartHour <= 23 ? logStartHour : 9;
+  const logEnd = Number.isInteger(logEndHour) && logEndHour >= 0 && logEndHour <= 23 ? logEndHour : 5;
+  const logSpan = logWindowMinutes(logStart, logEnd);
+  const logTicks = logYTicks(logSpan, prefs.logYInterval);
   const scaled = yAxisScale(maxTotal, yMaxOverride, prefs.yInterval);
-  const ticks = scaled.ticks;
-  const top = scaled.top;
+  const ticks = timeLog ? logTicks : scaled.ticks;
+  const top = timeLog ? logSpan : scaled.top;
   const windowsMoved = comparing && viewWindows.some((window) => window.start !== parentStart || window.end !== parentEnd);
   const axesMoved = pan !== 0 || yMaxOverride != null || windowsMoved;
   const chartHeight = prefs.chartHeight ?? autoChartHeight(rowWidth);
   const axisFontSize = prefs.axisFontSize ?? autoAxisFont(chartHeight);
-  const marginLeft = Math.max(40, Math.round(axisFontSize * 4.4));
+  const marginLeft = Math.max(timeLog ? 58 : 40, Math.round(axisFontSize * (timeLog ? 5.8 : 4.4)));
   const marginRight = 12;
   const marginTop = Math.max(10, Math.round(axisFontSize * 0.7));
   const plotW = Math.max(40, chartWidth - marginLeft - marginRight);
@@ -626,9 +649,7 @@ export function SessionsChart({
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
-  const y = (v: number): number => margin.top + plotH - (v / top) * plotH;
-  const bestUnit = bucketUnit((data.endMs - data.startMs) / Math.max(1, bars));
-  const bestUnitLabel = bestUnit[0].toUpperCase() + bestUnit.slice(1);
+  const y = (v: number): number => margin.top + plotH - (v / Math.max(top, 1)) * plotH;
   return (
     <div>
       <div className="toolbar" style={{ marginBottom: 4 }}>
@@ -777,12 +798,14 @@ export function SessionsChart({
           <select
             className="select compact"
             aria-label="Y axis interval"
-            value={prefs.yInterval ?? 'auto'}
-            onChange={(e) => setPrefs((prev) => ({ ...prev, yInterval: e.target.value === 'auto' ? null : Number(e.target.value) }))}
+            value={timeLog ? (prefs.logYInterval ?? 'auto') : (prefs.yInterval ?? 'auto')}
+            onChange={(e) => setPrefs((prev) => (timeLog
+              ? { ...prev, logYInterval: e.target.value === 'auto' ? null : Number(e.target.value) }
+              : { ...prev, yInterval: e.target.value === 'auto' ? null : Number(e.target.value) }))}
             data-testid="select-chart-y-interval"
           >
-            {Y_INTERVALS.map((item) => (
-              <option key={item.label} value={item.seconds ?? 'auto'}>
+            {(timeLog ? LOG_Y_INTERVALS : Y_INTERVALS).map((item) => (
+              <option key={item.label} value={'minutes' in item ? (item.minutes ?? 'auto') : (item.seconds ?? 'auto')}>
                 {item.label}
               </option>
             ))}
@@ -836,7 +859,7 @@ export function SessionsChart({
       </div>
       <div className="row-sub" data-testid="chart-range-label" style={{ marginBottom: 10 }}>
         {data.rangeLabel}
-        {yMaxOverride != null && <span data-testid="chart-y-max"> · scale {formatDurationShort(top)}</span>}
+        {!timeLog && yMaxOverride != null && <span data-testid="chart-y-max"> · scale {formatDurationShort(top)}</span>}
       </div>
       {data.error && (
         <div className="row-sub" style={{ color: ERROR_RED, marginBottom: 10 }} data-testid="chart-range-error">
@@ -870,12 +893,6 @@ export function SessionsChart({
                 {formatDurationShort(Math.round(data.totalSeconds / data.spanDays))}/day
               </div>
             </div>
-            <div>
-              <div className="quiet-label">Best {bestUnitLabel}</div>
-              <div style={{ fontWeight: 650, fontSize: 17 }} data-testid="stat-chart-best">
-                {data.bestBucket ? `${data.bestBucket.label} · ${formatDurationShort(data.bestBucket.totalSeconds)}` : '—'}
-              </div>
-            </div>
           </div>
           )}
           <div className="chart-with-stacks">
@@ -897,6 +914,63 @@ export function SessionsChart({
               return seg && seg.seconds > 0 ? [seg] : [];
             }) : [];
             const hoverRest = hoverBucket ? restInView(hoverBucket, order) : 0;
+            const logBars = timeLog ? (() => {
+              const allowed = new Set(order);
+              const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+              const dayLabel = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+              const whenLabel = (fromMs: number, toMs: number) => {
+                const start = new Date(fromMs);
+                const end = new Date(toMs);
+                const sameDay = start.toDateString() === end.toDateString();
+                return sameDay ? `${dayLabel(fromMs)} · ${clock(fromMs)} – ${clock(toMs)}` : `${dayLabel(fromMs)}, ${clock(fromMs)} – ${dayLabel(toMs)}, ${clock(toMs)}`;
+              };
+              type Item = { y0: number; y1: number; categoryId: string; title: string; when: string; rest: boolean };
+              const grouped: Item[][] = buckets.map(() => []);
+              for (const session of sessions) {
+                const categoryId = typeof session.categoryId === 'string' ? session.categoryId : '';
+                if (!allowed.has(categoryId)) continue;
+                const start = Date.parse(session.startedAt);
+                const seconds = Math.max(0, Math.floor(Number(session.durationSeconds) || 0));
+                if (Number.isNaN(start) || seconds <= 0) continue;
+                const title = (session.taskTitle || '').trim() || nameOf(categoryId);
+                const add = (from: number, to: number, rest: boolean) => {
+                  for (const piece of logPieces(from, to, logStart, logEnd)) {
+                    for (let index = 0; index < buckets.length; index += 1) {
+                      const bucket = buckets[index];
+                      const fromMs = Math.max(piece.startMs, bucket.startMs);
+                      const toMs = Math.min(piece.endMs, bucket.endMs);
+                      if (toMs - fromMs < 1000) continue;
+                      const y0 = piece.y0 + (fromMs - piece.startMs) / 60000;
+                      const y1 = piece.y0 + (toMs - piece.startMs) / 60000;
+                      grouped[index].push({ y0, y1, categoryId, title: rest ? 'Rest' : title, when: whenLabel(fromMs, toMs), rest });
+                    }
+                  }
+                };
+                add(start, start + seconds * 1000, false);
+                const restSeconds = Math.max(0, Math.floor(Number(session.restSeconds) || 0));
+                if (showRest && restSeconds > 0) add(start + seconds * 1000, start + (seconds + restSeconds) * 1000, true);
+              }
+              return grouped.flatMap((items, index) => {
+                const laneEnds: number[] = [];
+                const placed = items.slice().sort((a, b) => a.y0 - b.y0 || a.y1 - b.y1).map((item) => {
+                  let lane = laneEnds.findIndex((end) => end <= item.y0 + 0.05);
+                  if (lane < 0) { lane = laneEnds.length; laneEnds.push(item.y1); }
+                  else laneEnds[lane] = item.y1;
+                  return { ...item, lane };
+                });
+                const lanes = Math.max(1, laneEnds.length);
+                const bucket = buckets[index];
+                const x0 = xAt(bucket.startMs);
+                const barW = Math.max(0.5, xAt(bucket.endMs) - x0);
+                const inset = Math.min(2, barW * 0.08);
+                const slot = Math.max(0.5, barW - inset * 2) / lanes;
+                return placed.map((item, itemIndex) => {
+                  const natural = y(item.y0) - y(item.y1);
+                  const height = Math.max(natural, 2.5);
+                  return { key: `${bucket.key}-${itemIndex}`, bucketIndex: index, x: x0 + inset + item.lane * slot, y: y(item.y0) - height, width: Math.max(0.5, slot - (lanes > 1 ? Math.min(1.5, slot * 0.12) : 0)), height, color: item.rest ? REST_COLOR : colorOf(item.categoryId), categoryId: item.categoryId, title: item.title, when: item.when };
+                });
+              });
+            })() : [];
             const hoverViewSeconds = hoverOverview.reduce((sum, seg) => sum + seg.seconds, 0) + hoverRest;
             const dragX = comparing ? (event: ReactPointerEvent) => startViewDrag(viewIndex, event) : startXDrag;
             const resetX = comparing ? () => resetViewWindow(viewIndex) : () => setPanMs(0);
@@ -1043,7 +1117,7 @@ export function SessionsChart({
                 <g key={t}>
                   <line x1={margin.left} x2={chartWidth - margin.right} y1={y(t)} y2={y(t)} style={{ stroke: grid, strokeWidth: 1 }} />
                   <text x={margin.left - 8} y={y(t) + axisFontSize * 0.35} textAnchor="end" fontSize={axisFontSize} style={{ fill: muted }}>
-                    {formatDurationShort(t)}
+                    {timeLog ? formatClockLabel(logStart, t) : formatDurationShort(t)}
                   </text>
                 </g>
               ))}
@@ -1054,7 +1128,27 @@ export function SessionsChart({
                 y2={y(0)}
                 style={{ stroke: muted, strokeWidth: 1 }}
               />
-              {buckets.map((b, i) => {
+              {timeLog ? logBars.map((bar) => {
+                const dimmed = hover !== null && hover.view === viewIndex && hover.index !== bar.bucketIndex;
+                return (
+                  <rect
+                    key={bar.key}
+                    x={bar.x}
+                    y={bar.y}
+                    width={bar.width}
+                    height={bar.height}
+                    fill={bar.color}
+                    clipPath={`url(#sessions-plot-clip-${viewIndex})`}
+                    opacity={dimmed ? 0.4 : 1}
+                    style={{ cursor: 'pointer', transition: 'opacity 120ms' }}
+                    data-testid="chart-log-segment"
+                    data-category={bar.categoryId || 'none'}
+                    onMouseEnter={() => setHover({ view: viewIndex, index: bar.bucketIndex, kind: 'tasks', categoryId: bar.categoryId, logTitle: bar.title, logWhen: bar.when })}
+                  >
+                    <title>{`${bar.title} · ${bar.when}`}</title>
+                  </rect>
+                );
+              }) : buckets.map((b, i) => {
                 const x = xAt(b.startMs);
                 const barW = Math.max(0.5, xAt(b.endMs) - x);
                 let acc = 0;
@@ -1159,17 +1253,17 @@ export function SessionsChart({
                 width={margin.left}
                 height={plotH}
                 fill="transparent"
-                style={{ cursor: 'ns-resize' }}
                 role="slider"
-                aria-label="Duration axis"
+                aria-label={timeLog ? 'Time of day axis' : 'Duration axis'}
                 aria-valuemin={0}
                 aria-valuemax={Math.round(top)}
                 aria-valuenow={Math.round(top)}
                 data-testid="chart-axis-y"
-                onPointerDown={startYDrag}
-                onDoubleClick={() => setYMaxOverride(null)}
+                onPointerDown={timeLog ? undefined : startYDrag}
+                onDoubleClick={timeLog ? undefined : () => setYMaxOverride(null)}
+                style={{ cursor: timeLog ? 'default' : 'ns-resize', fill: 'transparent' }}
               >
-                <title>Drag to scale the duration axis. Double-click to reset.</title>
+                <title>{timeLog ? 'Hours of the day. Change the range in Settings.' : 'Drag to scale the duration axis. Double-click to reset.'}</title>
               </rect>
               <rect
                 x={margin.left}
@@ -1224,7 +1318,15 @@ export function SessionsChart({
                 }}
                 data-testid="chart-tooltip"
               >
-                {hover.kind === 'tasks' && hoverCategory ? (
+                {hover.logWhen ? (
+                  <>
+                    <div style={{ fontWeight: 650, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span className="dot" style={{ '--cat-color': hover.logTitle === 'Rest' ? REST_COLOR : colorOf(hover.categoryId), width: 8, height: 8 } as React.CSSProperties} />
+                      <span style={{ flex: 1 }}>{hover.logTitle}</span>
+                    </div>
+                    <div style={{ color: muted, whiteSpace: 'nowrap' }}>{hover.logWhen}</div>
+                  </>
+                ) : hover.kind === 'tasks' && hoverCategory ? (
                   <>
                     <div style={{ fontWeight: 650, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
                       <span className="dot" style={{ '--cat-color': colorOf(hover.categoryId), width: 8, height: 8 } as React.CSSProperties} />

@@ -534,6 +534,82 @@ export function ticksUpTo(maxSeconds: number, intervalSeconds: number | null): n
   return ticks.length ? ticks : [0];
 }
 
+export const LOG_Y_INTERVALS: { minutes: number | null; label: string }[] = [
+  { minutes: null, label: 'Auto' },
+  { minutes: 30, label: '30 min' },
+  { minutes: 60, label: '1 hour' },
+  { minutes: 120, label: '2 hours' },
+  { minutes: 180, label: '3 hours' },
+  { minutes: 240, label: '4 hours' },
+];
+
+/** Minutes from the start hour to the end hour. An earlier end hour falls after midnight. Equal hours cover a full day. */
+export function logWindowMinutes(startHour: number, endHour: number): number {
+  const start = ((Math.floor(startHour) % 24) + 24) % 24;
+  const end = ((Math.floor(endHour) % 24) + 24) % 24;
+  if (end > start) return (end - start) * 60;
+  if (end === start) return 24 * 60;
+  return (24 - start + end) * 60;
+}
+
+/** Minutes after the window's start hour. Values at or past the window length sit in the gap before the next start. */
+export function clockOffsetMinutes(ms: number, startHour: number): number {
+  const date = new Date(ms);
+  const minute = date.getHours() * 60 + date.getMinutes() + date.getSeconds() / 60;
+  let offset = minute - (((Math.floor(startHour) % 24) + 24) % 24) * 60;
+  if (offset < 0) offset += 24 * 60;
+  return offset;
+}
+
+export type LogPiece = { startMs: number; endMs: number; y0: number; y1: number };
+
+/** Split a session into the parts that fall inside the daily hour window. */
+export function logPieces(startMs: number, endMs: number, startHour: number, endHour: number): LogPiece[] {
+  if (!(endMs > startMs) || Number.isNaN(startMs) || Number.isNaN(endMs)) return [];
+  const span = logWindowMinutes(startHour, endHour);
+  const pieces: LogPiece[] = [];
+  let cursor = startMs;
+  for (let guard = 0; cursor < endMs - 1 && guard < 6; guard += 1) {
+    const offset = clockOffsetMinutes(cursor, startHour);
+    if (offset < span - 0.001) {
+      const pieceEnd = Math.min(endMs, cursor + (span - offset) * 60000);
+      pieces.push({ startMs: cursor, endMs: pieceEnd, y0: offset, y1: offset + (pieceEnd - cursor) / 60000 });
+      cursor = pieceEnd;
+    } else {
+      const next = cursor + Math.max((24 * 60 - offset) * 60000, 1000);
+      if (next <= cursor) break;
+      cursor = Math.min(endMs, next);
+    }
+  }
+  return pieces;
+}
+
+const LOG_TICK_STEPS = [30, 60, 120, 180, 240, 360, 720];
+
+/** Clock gridlines from the start of the window through its end. */
+export function logYTicks(spanMinutes: number, intervalMinutes: number | null): number[] {
+  const span = Math.max(1, spanMinutes);
+  let step = intervalMinutes && intervalMinutes > 0 ? intervalMinutes : (LOG_TICK_STEPS.find((item) => span / item <= 8) ?? 240);
+  if (span / step > 10) step = Math.ceil(span / 8 / step) * step;
+  const ticks = [0];
+  for (let value = step; value < span - step * 0.25; value += step) ticks.push(value);
+  if (ticks[ticks.length - 1] !== span) ticks.push(span);
+  return ticks;
+}
+
+export function formatClockLabel(startHour: number, offsetMinutes: number): string {
+  const absolute = ((startHour * 60 + offsetMinutes) % (24 * 60) + 24 * 60) % (24 * 60);
+  let hours = Math.floor(absolute / 60);
+  let minutes = Math.round(absolute - hours * 60);
+  if (minutes === 60) {
+    hours = (hours + 1) % 24;
+    minutes = 0;
+  }
+  const suffix = hours >= 12 ? 'PM' : 'AM';
+  const hour12 = hours % 12 || 12;
+  return minutes ? `${hour12}:${String(minutes).padStart(2, '0')} ${suffix}` : `${hour12} ${suffix}`;
+}
+
 /** Top of the duration axis, plus the gridlines that fit it. */
 export function yAxisScale(dataMaxSeconds: number, overrideSeconds: number | null, intervalSeconds: number | null): { top: number; ticks: number[] } {
   const dataMax = Math.max(0, dataMaxSeconds);
