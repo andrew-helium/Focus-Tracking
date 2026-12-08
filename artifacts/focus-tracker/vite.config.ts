@@ -85,6 +85,35 @@ function extensionStylesheet() {
   };
 }
 
+function collectFiles(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? collectFiles(full) : [full];
+  });
+}
+
+// The unpacked extension reads dist/public from disk. Watch mode rebuilds that
+// folder, including stable asset names, so chrome://extensions → Refresh loads it.
+function extensionWatchBuild() {
+  const root = path.resolve(import.meta.dirname);
+  let watch = false;
+  return {
+    name: 'extension-watch-build',
+    configResolved(config: { build: { watch: unknown } }) {
+      watch = Boolean(config.build.watch);
+    },
+    buildStart(this: { addWatchFile: (id: string) => void }) {
+      if (!watch) return;
+      for (const file of [...collectFiles(path.join(root, 'public')), path.join(root, 'index.html')]) this.addWatchFile(file);
+    },
+    closeBundle() {
+      if (!watch) return;
+      console.log('\nExtension updated in dist/public. Refresh it in chrome://extensions to load these changes.\n');
+    },
+  };
+}
+
 export default defineConfig({
   base: basePath,
   plugins: [
@@ -92,6 +121,7 @@ export default defineConfig({
     tailwindcss(),
     extensionStylesheet(),
     oauthClientManifest(),
+    extensionWatchBuild(),
   ],
   resolve: {
     alias: {
@@ -103,6 +133,14 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, 'dist/public'),
     emptyOutDir: true,
+    ...(process.argv.includes('--watch') ? { watch: { clearScreen: false } } : {}),
+    rollupOptions: {
+      output: {
+        entryFileNames: 'assets/[name].js',
+        chunkFileNames: 'assets/[name].js',
+        assetFileNames: 'assets/[name][extname]',
+      },
+    },
   },
   server: {
     port,
