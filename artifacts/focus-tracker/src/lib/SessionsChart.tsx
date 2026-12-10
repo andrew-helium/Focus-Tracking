@@ -344,7 +344,8 @@ export function SessionsChart({
   const fallbackDef = { mode: 'day' as const, bars: 30 };
   const def = chartDefaults[prefs.preset] ?? fallbackDef;
   const defaulted = resolveDefaultBars(def.mode, def.bars, spanFloat, maxBars);
-  const bars = barsOverride ?? rememberedValid ?? defaulted;
+  const logToday = chartMode === 'log' && prefs.preset === 'today';
+  const bars = logToday ? 1 : (barsOverride ?? rememberedValid ?? defaulted);
   const maxViews = categoryIds.length === 0 ? 1 : Math.min(MAX_CHART_VIEWS, Math.max(2, categoryIds.length));
   const viewCount = Math.min(maxViews, Math.max(1, Math.floor(prefs.viewCount) || 1));
   const comparing = !range.error && viewCount > 1;
@@ -527,6 +528,10 @@ export function SessionsChart({
   const xChoices = xLabelChoices(viewStart, viewEnd);
   const xSelected = xChoices.find((choice) => choice.id === prefs.xInterval) ?? xChoices[0];
   const chartLabels = (chart: ChartData) => {
+    if (logToday) {
+      const labels = chart.buckets.map((bucket) => ({ atMs: bucket.startMs, text: bucket.label }));
+      return { labels, rotate: false };
+    }
     const choices = xLabelChoices(chart.startMs, chart.endMs);
     const selected = choices.find((choice) => choice.id === prefs.xInterval) ?? choices[0];
     const manual = selected.unit ? xAxisLabels(chart.startMs, chart.endMs, selected.unit, selected.step, weekStartsOn) : null;
@@ -709,10 +714,10 @@ export function SessionsChart({
         <span className="badge" data-testid="chart-view-count" style={{ whiteSpace: 'nowrap', gridColumn: 3, gridRow: 1 }}>
           {viewCount} {viewCount === 1 ? 'view' : 'views'}
         </span>
-        <span className="quiet-label" style={{ whiteSpace: 'nowrap', gridColumn: 1, gridRow: 2 }}>
+        {!logToday && <span className="quiet-label" style={{ whiteSpace: 'nowrap', gridColumn: 1, gridRow: 2 }}>
           Bars
-        </span>
-        <input
+        </span>}
+        {!logToday && <input
           type="range"
           min={1}
           max={maxBars}
@@ -722,11 +727,11 @@ export function SessionsChart({
           aria-label="Number of bars"
           data-testid="input-chart-bars"
           style={{ gridColumn: 2, gridRow: 2, width: '100%', accentColor: primary, margin: 0 }}
-        />
-        <span className="badge" data-testid="chart-bar-count" style={{ whiteSpace: 'nowrap', gridColumn: 3, gridRow: 2 }}>
+        />}
+        {!logToday && <span className="badge" data-testid="chart-bar-count" style={{ whiteSpace: 'nowrap', gridColumn: 3, gridRow: 2 }}>
           {data.weekAligned ? `${buckets.length} ${buckets.length === 1 ? 'week' : 'weeks'}` : `${bars} ${bars === 1 ? 'bar' : 'bars'}`}
-        </span>
-        <div style={{ position: 'relative', height: 46, gridColumn: 2, gridRow: 3 }} data-testid="chart-notch-row">
+        </span>}
+        {!logToday && <div style={{ position: 'relative', height: 46, gridColumn: 2, gridRow: 3 }} data-testid="chart-notch-row">
           <div
             data-testid="chart-notch-axis"
             style={{
@@ -790,7 +795,7 @@ export function SessionsChart({
               </button>
             );
           })}
-        </div>
+        </div>}
       </div>
       <div className="toolbar" style={{ margin: '4px 0 8px' }}>
         <label className="row-sub" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
